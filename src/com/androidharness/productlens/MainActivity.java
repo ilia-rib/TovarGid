@@ -441,6 +441,9 @@ public class MainActivity extends Activity {
             toast("Добавьте хотя бы одну фотографию");
             return;
         }
+        if (photoUris.size() > 8) {
+            toast("Фото много — обработка может занять несколько минут");
+        }
         final String folderName = sanitizeFolder(name);
         final List<Uri> uris = new ArrayList<>(photoUris);
         running = true;
@@ -495,6 +498,7 @@ public class MainActivity extends Activity {
 
     private String runPipeline(Context app, String name, String folderName, List<Uri> uris) throws IOException {
         ContentResolver cr = app.getContentResolver();
+        if (uris.isEmpty()) return "Не передано ни одной фотографии.";
         WebResearcher.Logger logger = new WebResearcher.Logger() {
             @Override
             public void log(String line) {
@@ -508,6 +512,7 @@ public class MainActivity extends Activity {
         File cardDir = new File(baseDir, folderName);
         if (cardDir.exists()) deleteChildren(cardDir);
         if (!cardDir.exists() && !cardDir.mkdirs()) throw new IOException("не удалось создать папку " + cardDir);
+
         File photosDir = new File(cardDir, "Фото_товара");
         File webDir = new File(cardDir, "Фото_из_интернета");
         photosDir.mkdirs();
@@ -861,7 +866,13 @@ public class MainActivity extends Activity {
     private static String sanitizeFolder(String name) {
         String s = name.replaceAll("[\\\\/:*?\"<>|\\p{Cntrl}]", " ").replaceAll("\\s+", " ").trim();
         while (s.endsWith(".")) s = s.substring(0, s.length() - 1).trim();
+        // Имена устройств и зарезервированные имена Windows — опасная папка.
+        String low = s.toLowerCase(Locale.ROOT);
+        if (low.equals("con") || low.equals("prn") || low.equals("aux") || low.equals("nul")) {
+            s = s + "_товар";
+        }
         if (s.length() > 80) s = s.substring(0, 80).trim();
+        while (s.endsWith(".")) s = s.substring(0, s.length() - 1).trim();
         if (s.isEmpty()) s = "Товар";
         return s;
     }

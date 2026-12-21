@@ -131,6 +131,7 @@ public final class WebResearcher {
                     if (!hasUrl(found, h.url)) found.add(h);
                 }
             }
+            found = filterScheme(found, log);
             int added = 0;
             for (Hit h : found) {
                 if (skipUrl(h.url)) continue;
@@ -284,7 +285,13 @@ public final class WebResearcher {
                 else enc = "UTF-8";
             }
         }
-        InputStream in = c.getInputStream();
+        InputStream in;
+        try {
+            in = c.getInputStream();
+        } catch (IOException e) {
+            c.disconnect();
+            throw e;
+        }
         ByteArrayOutputStream bos = new ByteArrayOutputStream();
         byte[] buf = new byte[8192];
         int total = 0;
@@ -297,7 +304,10 @@ public final class WebResearcher {
                 if (total >= maxBytes) break;
             }
         } finally {
-            in.close();
+            try {
+                in.close();
+            } catch (IOException ignored) {
+            }
             c.disconnect();
         }
         return new String(bos.toByteArray(), enc);
@@ -330,7 +340,10 @@ public final class WebResearcher {
                     if (total >= maxBytes) break;
                 }
             } finally {
-                in.close();
+                try {
+                    in.close();
+                } catch (IOException ignored) {
+                }
             }
             return bos.toByteArray();
         } finally {
@@ -828,6 +841,18 @@ public final class WebResearcher {
 
     // ------------------------------------------------------------- Utils
 
+    /** Оставляет только https-ссылки (приложение не читает http и показывает это в журнале). */
+    private static List<Hit> filterScheme(List<Hit> src, Logger log) {
+        List<Hit> out = new ArrayList<>(src.size());
+        for (Hit h : src) {
+            if (h.url == null) continue;
+            String low = h.url.toLowerCase(Locale.ROOT);
+            if (low.startsWith("https://")) out.add(h);
+            else if (low.startsWith("http://")) log.log("  пропуск http-ссылки: " + shortHost(h.url));
+        }
+        return out;
+    }
+
     private static List<String> distinctiveTokens(String name) {
         List<String> out = new ArrayList<>();
         for (String t : name.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+")) {
@@ -873,6 +898,8 @@ public final class WebResearcher {
         if (url == null) return true;
         String low = url.toLowerCase(Locale.ROOT);
         if (!low.startsWith("http://") && !low.startsWith("https://")) return true;
+        // Приложение читает страницы только по HTTPS (usesCleartextTraffic=false).
+        if (low.startsWith("http://")) return true;
         String[] bad = {"youtube.com", "youtu.be", "instagram.com", "facebook.com", "pinterest.", "tiktok.com",
                 "twitter.com", "rutube.ru", "translate.google", "yandex.ru/video", "yandex.ru/images",
                 "google.com/search", "yandex.ru/search", "maps.google", "2gis.", "/video/", ".mp4", ".avi",
