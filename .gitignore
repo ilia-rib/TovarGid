@@ -1,0 +1,11 @@
+# Сборочные артефакты
+build/
+*.class
+*.dex
+*.zip
+
+# Локальное окружение
+.harness/
+local.properties
+*.keystore
+*.jks
