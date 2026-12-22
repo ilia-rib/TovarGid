@@ -15,7 +15,6 @@ import java.net.URL;
 import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.util.ArrayList;
-import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -62,35 +61,23 @@ public final class WebResearcher {
     private static final String UA = "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 "
             + "(KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36";
 
-    private static final Pattern RUB_RE = Pattern.compile(
-            "(?<![\\d.,])(\\d{1,3}(?:[ \\u00A0\\u202F]\\d{3})+|\\d{3,7})(?:[.,]\\d{1,2})?\\s?"
-                    + "(?:₽|руб\\.?|рублей|рубля|рубль|р\\.|RUB\\b)");
-    private static final Pattern USD_RE = Pattern.compile(
-            "(?:\\$|USD\\s?)\\s?(\\d{1,3}(?:[ ,\\u00A0]\\d{3})*(?:[.,]\\d{1,2})?)");
-    private static final Pattern EUR_RE = Pattern.compile(
-            "(\\d{1,3}(?:[ ,\\u00A0]\\d{3})*(?:[.,]\\d{1,2})?)\\s?(?:€|EUR\\b)");
     private static final Pattern CHAR_RE = Pattern.compile(
             "(?m)^[ \\t>•·*\\-]*([А-ЯЁA-Z][А-ЯЁа-яёA-Za-z0-9 \\-/()]{1,32}?)[ \\t]*[:—–][ \\t]*(.{1,70}?)[ \\t]*$");
+    private static final Pattern ROW_RE = Pattern.compile(
+            "(?is)<tr\\b[^>]*>(.*?)(?=</tr>|<tr\\b|</table>)");
+    private static final Pattern CELL_RE = Pattern.compile(
+            "(?is)<t[dh]\\b[^>]*>(.*?)(?=</t[dh]>|<t[dh]\\b|$)");
+    private static final Pattern DL_RE = Pattern.compile(
+            "(?is)<dt\\b[^>]*>(.*?)</dt>\\s*<dd\\b[^>]*>(.*?)</dd>");
     private static final Pattern IMG_RE = Pattern.compile(
-            "(?is)<img[^>]+?(?:data-src|data-original|src)\\s*=\\s*[\"']([^\"']+)[\"']");
+            "(?is)<img[^>]+?(?:data-src|data-original|src)\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>");
+    private static final Pattern ALT_RE = Pattern.compile("(?is)\\salt\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')");
     private static final Pattern OG_RE1 = Pattern.compile(
             "(?is)<meta[^>]+?(?:property|name)\\s*=\\s*[\"']og:image[\"'][^>]*>");
     private static final Pattern OG_RE2 = Pattern.compile(
             "(?is)content\\s*=\\s*[\"']([^\"']+)[\"'][^>]*?(?:property|name)\\s*=\\s*[\"']og:image[\"']");
     private static final Pattern CONTENT_ATTR = Pattern.compile(
             "(?is)content\\s*=\\s*[\"']([^\"']+)[\"']");
-
-    /** Слова категорий товаров и поисковых запросов — не считаются отличительными признаками модели. */
-    private static final Set<String> GENERIC_WORDS = new LinkedHashSet<>(Arrays.asList(
-            "кофемашина", "кофеварка", "кофемолка", "смартфон", "телефон", "ноутбук", "планшет", "телевизор",
-            "пылесос", "наушники", "колонка", "камера", "фотоаппарат", "робот", "чайник", "миксер", "блендер",
-            "утюг", "холодильник", "стиральная", "посудомоечная", "микроволновка", "духовка", "плита", "тостер",
-            "мультиварка", "монитор", "клавиатура", "мышь", "принтер", "куртка", "обувь", "кроссовки", "сумка",
-            "рюкзак", "стол", "стул", "диван", "кровать", "шкаф", "лампа", "светильник", "игрушка", "конструктор",
-            "велосипед", "самокат", "автомобиль", "дрель", "шуруповерт", "перфоратор", "газонокосилка", "часы",
-            "умные", "беспроводные", "беспроводная", "автоматическая", "автоматическая", "ручная", "профессиональная",
-            "купить", "цена", "цены", "характеристики", "отзывы", "интернет", "магазин", "доставка", "каталог",
-            "модель", "новый", "новая", "черный", "чёрный", "белый", "серый", "серебристый", "цвет", "для", "дома"));
 
     private WebResearcher() {}
 
@@ -99,12 +86,13 @@ public final class WebResearcher {
     public static Research research(String name, Logger log) {
         Research r = new Research();
         r.name = name;
+        ProductMatcher matcher = new ProductMatcher(name);
         long deadline = System.currentTimeMillis() + 170000L;
 
         // 1. Википедия
         log.log("Википедия: поиск статьи…");
         List<String> wikiSources = new ArrayList<>();
-        String wiki = wikipedia(name, log, wikiSources);
+        String wiki = wikipedia(name, matcher, log, wikiSources);
         if (wiki.length() > 0) {
             r.summary = wiki;
             r.sources.addAll(wikiSources);
@@ -148,8 +136,7 @@ public final class WebResearcher {
         if (hits.isEmpty()) log.log("  поисковики не вернули результатов");
 
         // 3. Чтение страниц
-        List<String> keys = distinctiveTokens(name);
-        if (!keys.isEmpty()) log.log("Отличительные слова: " + keys);
+        log.log("Отличительные слова: " + matcher.keyLabels());
         int pages = 0;
         List<String> imageCandidates = new ArrayList<>();
         for (Hit h : hits) {
@@ -161,26 +148,26 @@ public final class WebResearcher {
                 pages++;
                 r.pagesRead++;
                 String text = htmlToText(html);
-                int need = keys.isEmpty() ? 0 : Math.min(2, keys.size());
-                int titleKeys = distinctKeys(pageTitle(html) + " " + h.title, keys);
-                boolean titleMatch = keys.isEmpty() || titleKeys >= need;
+                boolean titleMatch = matcher.matches(pageTitle(html) + " | " + h.title);
                 String head = text.length() > 20000 ? text.substring(0, 20000) : text;
-                boolean relevant = titleMatch || distinctKeys(head, keys) >= need;
+                boolean relevant = titleMatch || matcher.matches(head);
                 String host = host(h.url);
                 if (relevant) {
-                    extractPrices(text, host, h.url, r.prices, keys);
+                    extractPrices(text, host, h.url, r.prices, matcher);
                     r.sources.add(clean(h.title) + " — " + h.url);
                 }
                 if (titleMatch) {
+                    extractTableChars(html, r.characteristics);
                     extractChars(text, r.characteristics);
-                    extractFacts(text, name, r.facts, keys);
+                    // Фото берём только с карточки самого товара
+                    collectImages(html, h.url, imageCandidates, 12, matcher);
+                    extractFacts(text, name, r.facts, matcher);
                 } else if (relevant) {
-                    extractFacts(text, name, r.facts, keys);
+                    extractFacts(text, name, r.facts, matcher);
                     log.log("  характеристики пропущены: страница не карточка товара");
                 } else {
                     log.log("  страница не про этот товар: всё пропущено");
                 }
-                collectImages(html, h.url, imageCandidates, 12);
             } catch (Exception e) {
                 log.log("  не удалось прочитать: " + e.getMessage());
             }
@@ -189,15 +176,14 @@ public final class WebResearcher {
         // 4. Сниппеты выдачи
         for (Hit h : hits) {
             if (h.snippet == null || h.snippet.isEmpty()) continue;
-            int need = keys.isEmpty() ? 0 : Math.min(2, keys.size());
-            if (!keys.isEmpty() && distinctKeys(h.snippet + " " + h.title, keys) < need) continue;
-            extractPrices(h.snippet, host(h.url), h.url, r.prices, keys);
-            extractFacts(h.snippet, name, r.facts, keys);
+            if (!matcher.matches(h.title + " | " + h.snippet)) continue;
+            extractPrices(h.title + " | " + h.snippet, host(h.url), h.url, r.prices, matcher);
+            extractFacts(h.snippet, name, r.facts, matcher);
         }
         if (r.sources.isEmpty() && !hits.isEmpty()) {
             for (Hit h : hits) {
                 if (r.sources.size() >= 6) break;
-                if (!keys.isEmpty() && distinctKeys(h.title + " " + h.snippet, keys) < Math.min(2, keys.size())) continue;
+                if (!matcher.matches(h.title + " | " + h.snippet)) continue;
                 r.sources.add(clean(h.title) + " — " + h.url);
             }
         }
@@ -353,30 +339,31 @@ public final class WebResearcher {
 
     // ------------------------------------------------------------- Wikipedia
 
-    private static String wikipedia(String name, Logger log, List<String> sources) {
+    private static String wikipedia(String name, ProductMatcher matcher, Logger log, List<String> sources) {
         long budgetEnd = System.currentTimeMillis() + 22000L;
         String[] langs = {"ru", "en"};
         for (String lang : langs) {
             String base = "https://" + lang + ".wikipedia.org";
             // 1) точное название статьи
-            String s = trySummary(base, name, lang, log, sources);
+            String s = trySummary(base, name, lang, matcher, log, sources);
             if (s != null) return s;
             if (System.currentTimeMillis() > budgetEnd) continue;
             // 2) поиск статьи через REST
-            String found = restSearch(base, name, log);
-            if (found != null) {
-                s = trySummary(base, found, lang, log, sources);
+            for (String found : restSearch(base, name, log)) {
+                s = trySummary(base, found, lang, matcher, log, sources);
                 if (s != null) return s;
+                if (System.currentTimeMillis() > budgetEnd) break;
             }
             if (System.currentTimeMillis() > budgetEnd) continue;
             // 3) классический api.php
-            s = legacySearch(base, name, lang, log, sources);
+            s = legacySearch(base, name, lang, matcher, log, sources);
             if (s != null) return s;
         }
         return "";
     }
 
-    private static String trySummary(String base, String title, String lang, Logger log, List<String> sources) {
+    private static String trySummary(String base, String title, String lang, ProductMatcher matcher,
+                                     Logger log, List<String> sources) {
         String enc;
         try {
             enc = URLEncoder.encode(title, "UTF-8").replace("+", "_");
@@ -391,13 +378,18 @@ public final class WebResearcher {
                 if ("disambiguation".equals(o.optString("type"))) return null;
                 String extract = o.optString("extract", "");
                 if (extract.length() < 40) return null;
+                String found = o.optString("title", title);
+                if (!wikiRelevant(matcher, found, extract)) {
+                    log.log("Википедия: статья «" + found + "» не об этом товаре, пропущена");
+                    return null;
+                }
                 String page = url;
                 JSONObject cu = o.optJSONObject("content_urls");
                 if (cu != null) {
                     JSONObject desktop = cu.optJSONObject("desktop");
                     if (desktop != null) page = desktop.optString("page", page);
                 }
-                sources.add("Википедия: " + o.optString("title", title) + " — " + page);
+                sources.add("Википедия: " + found + " — " + page);
                 return extract.trim();
             } catch (Exception e) {
                 if (attempt == 1) log.log("Википедия (" + lang + "): " + e.getMessage());
@@ -407,22 +399,30 @@ public final class WebResearcher {
         return null;
     }
 
-    private static String restSearch(String base, String name, Logger log) {
+    /** Статья о самой модели, а не о бренде, категории или случайном совпадении поиска. */
+    static boolean wikiRelevant(ProductMatcher matcher, String title, String extract) {
+        return matcher.matches(title) || (matcher.mentions(title) && matcher.matches(title + " | " + extract));
+    }
+
+    private static List<String> restSearch(String base, String name, Logger log) {
+        List<String> found = new ArrayList<>();
         try {
-            String json = http(base + "/w/rest.php/v1/search/title?limit=1&q=" + URLEncoder.encode(name, "UTF-8"),
+            String json = http(base + "/w/rest.php/v1/search/title?limit=3&q=" + URLEncoder.encode(name, "UTF-8"),
                     null, 300000, "application/json", 6000, 8000);
             JSONObject root = new JSONObject(json);
             JSONArray pages = root.optJSONArray("pages");
-            if (pages == null || pages.length() == 0) return null;
-            String key = pages.getJSONObject(0).optString("key", "");
-            return key.isEmpty() ? null : key;
+            for (int i = 0; pages != null && i < pages.length(); i++) {
+                String key = pages.getJSONObject(i).optString("key", "");
+                if (!key.isEmpty()) found.add(key);
+            }
         } catch (Exception e) {
             log.log("Википедия (поиск): " + e.getMessage());
-            return null;
         }
+        return found;
     }
 
-    private static String legacySearch(String base, String name, String lang, Logger log, List<String> sources) {
+    private static String legacySearch(String base, String name, String lang, ProductMatcher matcher,
+                                       Logger log, List<String> sources) {
         try {
             String api = base + "/w/api.php?action=query&list=search&format=json&srlimit=1&srsearch="
                     + URLEncoder.encode(name, "UTF-8");
@@ -433,7 +433,7 @@ public final class WebResearcher {
             JSONArray arr = query.optJSONArray("search");
             if (arr == null || arr.length() == 0) return null;
             String title = arr.getJSONObject(0).getString("title");
-            return trySummary(base, title, lang, log, sources);
+            return trySummary(base, title, lang, matcher, log, sources);
         } catch (Exception e) {
             log.log("Википедия (" + lang + ", api.php): " + e.getMessage());
             return null;
@@ -593,7 +593,7 @@ public final class WebResearcher {
 
     // ------------------------------------------------------------- Page parsing
 
-    private static String htmlToText(String html) {
+    static String htmlToText(String html) {
         if (html == null) return "";
         String s = html;
         s = s.replaceAll("(?is)<script[^>]*>.*?</script>", " ");
@@ -614,46 +614,19 @@ public final class WebResearcher {
         return s.trim();
     }
 
-    private static void extractPrices(String text, String source, String url, List<Price> out, List<String> keys) {
-        if (text == null || text.isEmpty() || out.size() >= 30) return;
-        Matcher m = RUB_RE.matcher(text);
-        while (m.find() && out.size() < 30) {
-            if (priceContextOk(text, m.start(), m.end(), keys)) addPrice(out, source, m.group(1), "RUB", url);
-        }
-        m = USD_RE.matcher(text);
-        while (m.find() && out.size() < 30) {
-            if (priceContextOk(text, m.start(), m.end(), keys)) addPrice(out, source, m.group(1), "USD", url);
-        }
-        m = EUR_RE.matcher(text);
-        while (m.find() && out.size() < 30) {
-            if (priceContextOk(text, m.start(), m.end(), keys)) addPrice(out, source, m.group(1), "EUR", url);
+    static void extractPrices(String text, String source, String url, List<Price> out, ProductMatcher matcher) {
+        if (text == null || text.isEmpty()) return;
+        String t = matcher.separateModelNumber(text);
+        for (PriceParser.Found f : PriceParser.find(t)) {
+            if (out.size() >= 30) return;
+            // Цена принимается, если рядом (около 140 символов) названа именно эта модель
+            if (matcher.priceContext(t, f.start, f.end)) addPrice(out, source, PriceParser.format(f.value), f.currency, url);
         }
     }
 
-    /** Цена принимается, если рядом (около 140 символов) есть признаки модели из названия товара. */
-    private static boolean priceContextOk(String text, int start, int end, List<String> keys) {
-        if (keys == null || keys.isEmpty()) return true;
-        int a = Math.max(0, start - 140);
-        int b = Math.min(text.length(), end + 140);
-        int need = keys.size() >= 2 ? 2 : 1;
-        return distinctKeys(text.substring(a, b), keys) >= need;
-    }
-
-    private static void addPrice(List<Price> out, String source, String raw, String currency, String url) {
-        if (raw == null) return;
-        String amount = raw.replace('\u00A0', ' ').replace('\u202F', ' ').replaceAll("\\s+", " ").trim();
-        String num = amount.replace(" ", "").replace(',', '.');
-        double v;
-        try {
-            v = Double.parseDouble(num);
-        } catch (Exception e) {
-            return;
-        }
-        if (v < 10 || v > 10000000) return;
-        String key = source + "|" + num + "|" + currency;
+    private static void addPrice(List<Price> out, String source, String amount, String currency, String url) {
         for (Price p : out) {
-            String pn = p.amount.replace(" ", "").replace(',', '.');
-            if ((p.source + "|" + pn + "|" + p.currency).equals(key)) return;
+            if (p.source.equals(source) && p.amount.equals(amount) && p.currency.equals(currency)) return;
         }
         Price p = new Price();
         p.source = source;
@@ -663,15 +636,62 @@ public final class WebResearcher {
         out.add(p);
     }
 
-    private static void extractChars(String text, List<String> out) {
-        if (text == null || text.isEmpty() || out.size() >= 24) return;
-        Matcher m = CHAR_RE.matcher(text);
-        int added = 0;
+    /** Характеристики из таблиц (строка из двух ячеек) и списков dt/dd. */
+    static void extractTableChars(String html, List<String> out) {
+        if (html == null) return;
+        String s = html.replaceAll("(?is)<(script|style|template)\\b[^>]*>.*?</\\1>|<!--.*?-->", " ");
+        Set<String> keys = charKeys(out);
+        int limit = Math.min(24, out.size() + 16);
+        Matcher row = ROW_RE.matcher(s);
+        while (row.find() && out.size() < limit) {
+            List<String> cells = new ArrayList<>();
+            Matcher cell = CELL_RE.matcher(row.group(1));
+            while (cell.find()) {
+                String c = clean(cell.group(1));
+                if (!c.isEmpty()) cells.add(c);
+            }
+            if (cells.size() == 2) addTableChar(cells.get(0), cells.get(1), keys, out);
+        }
+        Matcher dl = DL_RE.matcher(s);
+        while (dl.find() && out.size() < limit) addTableChar(clean(dl.group(1)), clean(dl.group(2)), keys, out);
+    }
+
+    private static void addTableChar(String key, String val, Set<String> keys, List<String> out) {
+        key = key.replaceAll("[\\s:.…]+$", "");
+        if (key.length() < 2 || key.length() > 60 || val.isEmpty() || val.length() > 120) return;
+        if (!key.matches(".*\\p{L}.*")) return;
+        String kl = key.toLowerCase(Locale.ROOT);
+        if (kl.startsWith("характеристик") || kl.equals("параметр") || kl.equals("наименование")) return;
+        if (serviceField(kl) || hasMoney(val.toLowerCase(Locale.ROOT))) return;
+        if (keys.add(kl)) out.add(key + ": " + val);
+    }
+
+    private static Set<String> charKeys(List<String> chars) {
         Set<String> keys = new LinkedHashSet<>();
-        for (String line : out) {
+        for (String line : chars) {
             int i = line.indexOf(':');
             if (i > 0) keys.add(line.substring(0, i).toLowerCase(Locale.ROOT).trim());
         }
+        return keys;
+    }
+
+    private static boolean hasMoney(String low) {
+        return low.contains("₽") || low.contains("руб") || low.contains("$") || low.contains("€");
+    }
+
+    /** Служебные поля магазина, а не характеристики товара. */
+    private static boolean serviceField(String kl) {
+        return kl.matches(".*(интернет-магазин|магазин|телефон|время|чтени|выбрано|выбери|ежедневно|адрес|почт|"
+                + "email|сайт|код товара|звоните|контакт|график|работы|цена|стоимост|наличи|доставк|"
+                + "купить|заказ|корзин|отзыв|рейтинг|артикул|скидк|оплат|бонус|промокод|ссылк|категори|"
+                + "рубрик|раздел|просмотр|поделит|коммент|автор|дата|источник|новост|статьи|меню|навигац).*");
+    }
+
+    static void extractChars(String text, List<String> out) {
+        if (text == null || text.isEmpty() || out.size() >= 24) return;
+        Matcher m = CHAR_RE.matcher(text);
+        int added = 0;
+        Set<String> keys = charKeys(out);
         while (m.find() && out.size() < 24 && added < 10) {
             String key = clean(m.group(1));
             String val = clean(m.group(2));
@@ -682,11 +702,7 @@ public final class WebResearcher {
             if (key.matches(".*\\d.*")) continue;
             String kl = key.toLowerCase(Locale.ROOT);
             String vl = val.toLowerCase(Locale.ROOT);
-            if (vl.contains("₽") || vl.contains("руб") || vl.contains("$") || vl.contains("€")) continue;
-            if (kl.matches(".*(интернет-магазин|магазин|телефон|время|чтени|выбрано|выбери|ежедневно|адрес|почт|"
-                    + "email|сайт|код товара|звоните|контакт|график|работы|цена|стоимост|наличи|доставк|"
-                    + "купить|заказ|корзин|отзыв|рейтинг|артикул|скидк|оплат|бонус|промокод|ссылк|категори|"
-                    + "рубрик|раздел|просмотр|поделит|коммент|автор|дата|источник|новост|статьи|меню|навигац).*")) continue;
+            if (hasMoney(vl) || serviceField(kl)) continue;
             if (vl.matches(".*\\d{1,2}[:.]\\d{2}.*")) continue;
             if (vl.matches(".*\\d[\\d\\s\\-()]{8,}.*")) continue;
             if (val.matches("[\\d\\s\\-()+]+")) continue;
@@ -704,7 +720,7 @@ public final class WebResearcher {
         }
     }
 
-    private static void extractFacts(String text, String name, List<String> out, List<String> keys) {
+    private static void extractFacts(String text, String name, List<String> out, ProductMatcher matcher) {
         if (text == null || text.isEmpty() || out.size() >= 20) return;
         List<String> tokens = new ArrayList<>();
         for (String t : name.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+")) {
@@ -727,7 +743,7 @@ public final class WebResearcher {
                     || low.contains("рассрочк") || low.contains("оплатить")) continue;
             if (s.equals(s.toUpperCase(Locale.ROOT))) continue;
             // Факт принимается, только если в самом предложении есть бренд/модель товара
-            if (keys != null && !keys.isEmpty() && !containsAny(s, keys)) continue;
+            if (!matcher.mentions(s)) continue;
             int score = 0;
             for (String t : tokens) if (low.contains(t)) score += 2;
             for (String k : keywords) if (low.contains(k)) score++;
@@ -738,7 +754,7 @@ public final class WebResearcher {
         }
     }
 
-    private static void collectImages(String html, String baseUrl, List<String> out, int maxNew) {
+    static void collectImages(String html, String baseUrl, List<String> out, int maxNew, ProductMatcher matcher) {
         if (html == null || out.size() >= 60) return;
         List<String> raw = new ArrayList<>();
         Matcher og = OG_RE1.matcher(html);
@@ -749,7 +765,15 @@ public final class WebResearcher {
         Matcher og2 = OG_RE2.matcher(html);
         while (og2.find()) raw.add(og2.group(1));
         Matcher img = IMG_RE.matcher(html);
-        while (img.find()) raw.add(img.group(1));
+        while (img.find()) {
+            // Подпись с названием другого товара — это блок «похожие товары»
+            Matcher alt = ALT_RE.matcher(img.group());
+            if (alt.find()) {
+                String a = clean(alt.group(1) != null ? alt.group(1) : alt.group(2));
+                if (a.length() >= 12 && !matcher.matches(a)) continue;
+            }
+            raw.add(img.group(1));
+        }
         int added = 0;
         for (String u0 : raw) {
             if (added >= maxNew || out.size() >= 60) break;
@@ -851,36 +875,6 @@ public final class WebResearcher {
             else if (low.startsWith("http://")) log.log("  пропуск http-ссылки: " + shortHost(h.url));
         }
         return out;
-    }
-
-    private static List<String> distinctiveTokens(String name) {
-        List<String> out = new ArrayList<>();
-        for (String t : name.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+")) {
-            if (t.isEmpty()) continue;
-            boolean latin = t.matches("[a-z0-9]+");
-            if ((latin && t.length() < 3) || (!latin && t.length() < 4)) continue;
-            if (GENERIC_WORDS.contains(t)) continue;
-            if (!out.contains(t)) out.add(t);
-        }
-        return out;
-    }
-
-    private static boolean containsAny(String text, List<String> keys) {
-        if (text == null || keys == null || keys.isEmpty()) return false;
-        String low = text.toLowerCase(Locale.ROOT);
-        for (String k : keys) if (low.contains(k)) return true;
-        return false;
-    }
-
-    /** Сколько разных отличительных слов из названия товара встречается в тексте. */
-    private static int distinctKeys(String text, List<String> keys) {
-        if (text == null || keys == null || keys.isEmpty()) return 0;
-        String low = text.toLowerCase(Locale.ROOT);
-        int n = 0;
-        for (String k : keys) {
-            if (low.contains(k)) n++;
-        }
-        return n;
     }
 
     private static String pageTitle(String html) {
