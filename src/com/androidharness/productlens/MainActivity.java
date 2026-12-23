@@ -290,6 +290,18 @@ public class MainActivity extends Activity {
         btnRow.addView(showDescBtn, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f));
         resultBox.addView(btnRow, matchWrap());
 
+        // --- ИИ-фон
+        Button fluxBtn = ghostButton("Новый фон с помощью ИИ (эксперимент)");
+        fluxBtn.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View v) {
+                startActivity(new Intent(MainActivity.this, FluxActivity.class));
+            }
+        });
+        LinearLayout.LayoutParams fLp = matchWrap();
+        fLp.topMargin = dp(14);
+        root.addView(fluxBtn, fLp);
+
         // --- примечание
         TextView note = new TextView(this);
         note.setText("Как это работает: фон отделяется автоматически по цвету фона (лучше всего — однотонный фон), "
@@ -506,8 +518,7 @@ public class MainActivity extends Activity {
             }
         };
 
-        File ext = app.getExternalFilesDir(null);
-        File baseDir = ext != null ? new File(ext, "ТоварГид") : new File(app.getFilesDir(), "ТоварГид");
+        File baseDir = cardsDir(app);
         if (!baseDir.exists() && !baseDir.mkdirs()) baseDir = new File(app.getFilesDir(), "ТоварГид");
         File cardDir = new File(baseDir, folderName);
         if (cardDir.exists()) deleteChildren(cardDir);
@@ -703,11 +714,21 @@ public class MainActivity extends Activity {
 
     // ============================================================ files
 
-    private int exportCardToDownloads(Context app, File cardDir, String folderName) throws IOException {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1;
-        ContentResolver cr = app.getContentResolver();
+    static File cardsDir(Context app) {
+        File ext = app.getExternalFilesDir(null);
+        return new File(ext != null ? ext : app.getFilesDir(), "ТоварГид");
+    }
+
+    private static int exportCardToDownloads(Context app, File cardDir, String folderName) {
         List<File> files = new ArrayList<>();
         collectFiles(cardDir, files);
+        return exportFiles(app, cardDir, folderName, files);
+    }
+
+    /** Копирует файлы карточки в Download/ТоварГид; возвращает число скопированных или -1 до Android 10. */
+    static int exportFiles(Context app, File cardDir, String folderName, List<File> files) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return -1;
+        ContentResolver cr = app.getContentResolver();
         int count = 0;
         for (File f : files) {
             String rel = cardDir.toURI().relativize(f.toURI()).getPath();
@@ -761,9 +782,7 @@ public class MainActivity extends Activity {
                 int n;
                 String err = null;
                 try {
-                    File ext = getExternalFilesDir(null);
-                    File baseDir = ext != null ? new File(ext, "ТоварГид") : new File(getFilesDir(), "ТоварГид");
-                    n = exportCardToDownloads(MainActivity.this, new File(baseDir, folder), folder);
+                    n = exportCardToDownloads(MainActivity.this, new File(cardsDir(MainActivity.this), folder), folder);
                 } catch (Exception e) {
                     n = 0;
                     err = e.getMessage();

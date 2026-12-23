@@ -5,7 +5,7 @@
 # Project layout:
 #   AndroidManifest.xml     package="..." is read from here
 #   src/**/*.java           sources (Kotlin needs the Gradle route)
-#   res/  assets/  libs/*.jar   all optional
+#   res/  assets/  libs/*.jar  libs/jni/<abi>/*.so   all optional
 #
 # Environment (all optional):
 #   ANDROID_JAR   path to android.jar (default: newest under $HOME/android-sdk/platforms)
@@ -69,7 +69,7 @@ done
 
 find src build/gen -name '*.java' > build/sources.txt
 [ -s build/sources.txt ] || fail "no .java sources under src/"
-javac -source 8 -target 8 -bootclasspath "$CLASSPATH_JARS" -Xlint:-options \
+javac -encoding UTF-8 -source 8 -target 8 -bootclasspath "$CLASSPATH_JARS" -Xlint:-options \
     -d build/classes @build/sources.txt
 
 jar cf build/classes.jar -C build/classes .
@@ -82,6 +82,12 @@ cp build/base.apk build/unsigned.apk
 for dex in build/dex/classes*.dex; do
     jar --update --file build/unsigned.apk -C build/dex "$(basename "$dex")"
 done
+
+if [ -d libs/jni ]; then
+    mkdir -p build/native
+    cp -r libs/jni build/native/lib
+    jar --update --file build/unsigned.apk -C build/native lib
+fi
 
 if [ ! -f "$KEYSTORE" ]; then
     [ "$KEYSTORE" = "$HOME/.android/debug.keystore" ] || fail "keystore $KEYSTORE does not exist"

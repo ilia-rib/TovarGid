@@ -9,3 +9,6 @@ build/
 local.properties
 *.keystore
 *.jks
+
+# Библиотеки из tools/fetch-libs.sh
+libs/

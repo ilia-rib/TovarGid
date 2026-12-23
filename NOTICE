@@ -1,0 +1,8 @@
+ТоварГид использует:
+- LiteRT 2.1.5 (Google AI Edge), Apache License 2.0 — https://github.com/google-ai-edge/LiteRT
+- kotlin-stdlib 2.1.0 (JetBrains), Apache License 2.0 — https://github.com/JetBrains/kotlin
+- FluxTokenizer.java и FluxPipeline.java основаны на примере flux2_klein_kotlin_gpu
+  (Copyright 2026 The Google AI Edge Authors), Apache License 2.0
+- Модель FLUX.2 [klein] 4B (Black Forest Labs), Apache License 2.0, загружается отдельно;
+  assets/flux_host.bin вычислен из её весов
+Текст лицензии: https://www.apache.org/licenses/LICENSE-2.0
