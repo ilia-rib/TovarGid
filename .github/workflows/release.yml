@@ -1,0 +1,47 @@
+# Публикует релиз для каждой папки releases/<версия>, у которой его ещё нет.
+# В папке: TovarGid-<версия>.apk (уже подписан), notes.md и, если нужно, commit — коммит для тега.
+name: Release
+
+on:
+  push:
+    branches: [main]
+    paths: ['releases/**', '.github/workflows/release.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      # SHA-256 сертификата подписи: APK с другим ключом не установится как обновление
+      CERT: bf528c9a0612e13f9a137ef1fbf2c6a03b5ccad2ade2fb4852d2d68cea7c0535
+    steps:
+      - uses: actions/checkout@v4
+      - name: Publish missing releases
+        run: |
+          set -euo pipefail
+          TOOLS=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -n 1)
+          for dir in $(ls -d releases/*/ | sort -V); do
+            version=$(basename "$dir")
+            if gh release view "v$version" >/dev/null 2>&1; then
+              echo "v$version: уже опубликован"
+              continue
+            fi
+            apk="${dir}TovarGid-$version.apk"
+            "${TOOLS}aapt2" dump badging "$apk" > badging.txt
+            grep -q "versionName='$version'" badging.txt || { echo "::error::$apk: версия внутри APK другая"; exit 1; }
+            "${TOOLS}apksigner" verify --print-certs "$apk" > certs.txt
+            grep -q "$CERT" certs.txt || { echo "::error::$apk: подписан другим ключом"; exit 1; }
+            target=$GITHUB_SHA
+            if [ -f "${dir}commit" ]; then target=$(cat "${dir}commit"); fi
+            gh release create "v$version" "$apk" --target "$target" \
+              --title "ТоварГид $version" --notes-file "${dir}notes.md"
+            echo "v$version: опубликован"
+          done
